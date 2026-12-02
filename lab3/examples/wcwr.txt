@@ -1,0 +1,28 @@
+# L = { w c w^R | w принадлежит {a,b}* }
+states q0 q1 q2
+alphabet a b c
+stack Z a b
+start q0
+stack-start Z
+accepting q2
+transitions
+q0 a Z q0 aZ
+q0 a a q0 aa
+q0 a b q0 ab
+q0 b Z q0 bZ
+q0 b a q0 ba
+q0 b b q0 bb
+q0 c Z q1 Z
+q0 c a q1 a
+q0 c b q1 b
+q1 a a q1 eps
+q1 b b q1 eps
+q1 eps Z q2 eps
+strings
+c
+aca
+abcba
+aabcbaa
+ac
+abca
+abccba

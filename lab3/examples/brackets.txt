@@ -1,0 +1,27 @@
+# Сбалансированные круглые и квадратные скобки
+states q0 q1
+alphabet ( ) [ ]
+stack Z ( [
+start q0
+stack-start Z
+accepting q1
+transitions
+q0 ( Z q0 (Z
+q0 ( ( q0 ((
+q0 ( [ q0 ([
+q0 [ Z q0 [Z
+q0 [ ( q0 [(
+q0 [ [ q0 [[
+q0 ) ( q0 eps
+q0 ] [ q0 eps
+q0 eps Z q1 eps
+strings
+eps
+()
+[]
+([[]])
+()[]
+([)]
+(]
+((
+)(
