@@ -1,7 +1,16 @@
 import unittest
 from pathlib import Path
 
-from pda import WordError, format_pda, format_run, parse_program, tokenize_word
+from main import ArgumentError, parse_arguments
+from pda import (
+    ACCEPT_EMPTY,
+    ACCEPT_FINAL,
+    WordError,
+    format_pda,
+    format_run,
+    parse_program,
+    tokenize_word,
+)
 
 EXAMPLES = Path(__file__).with_name("examples")
 
@@ -11,9 +20,9 @@ def load(name):
     return parse_program(text)
 
 
-def check(program, text, trace=False):
+def check(program, text, trace=False, acceptance=None):
     word = tokenize_word(text, program.pda.input_alphabet)
-    return program.pda.run(word, trace=trace)
+    return program.pda.run(word, trace=trace, acceptance=acceptance)
 
 
 def program_from(body):
@@ -44,9 +53,16 @@ class AnBnTest(unittest.TestCase):
                 self.assertFalse(check(self.program, word).accepted)
 
     def test_empty_word_accepted(self):
-        default = self.program.pda.run((), trace=False)
-        self.assertTrue(default.accepted)
-        self.assertEqual(default.final.stack, ("Z",))
+        empty_mode = self.program.pda.run((), trace=False)
+        self.assertTrue(empty_mode.accepted)
+        self.assertEqual(empty_mode.acceptance, ACCEPT_EMPTY)
+        self.assertEqual(empty_mode.final.stack, ())
+
+        final_mode = self.program.pda.run(
+            (), trace=False, acceptance=ACCEPT_FINAL
+        )
+        self.assertTrue(final_mode.accepted)
+        self.assertEqual(final_mode.final.stack, ("Z",))
 
     def test_reason_when_stack_is_empty(self):
         result = check(self.program, "001101")
@@ -96,6 +112,82 @@ class OtherExamplesTest(unittest.TestCase):
         for word in ("ac", "abca", "abccba"):
             with self.subTest(word=word):
                 self.assertFalse(check(program, word).accepted)
+
+
+class AcceptanceModeTest(unittest.TestCase):
+    def test_directive_is_parsed(self):
+        self.assertEqual(load("anbn.txt").pda.acceptance, ACCEPT_EMPTY)
+        self.assertEqual(load("modes.txt").pda.acceptance, ACCEPT_FINAL)
+
+    def test_invalid_directive_value(self):
+        text = (
+            "states q0\n"
+            "alphabet a\n"
+            "stack Z\n"
+            "start q0\n"
+            "stack-start Z\n"
+            "accepting q0\n"
+            "acceptance stack\n"
+            "transitions\n"
+            "q0 a Z q0 Z\n"
+            "strings\na\n"
+        )
+        with self.assertRaisesRegex(ValueError, "acceptance"):
+            parse_program(text)
+
+    def test_final_mode_ignores_stack(self):
+        program = load("modes.txt")
+        for word in ("eps", "a", "aa", "aaa"):
+            with self.subTest(word=word):
+                self.assertTrue(check(program, word).accepted)
+        result = check(program, "aaa", trace=False)
+        self.assertEqual(result.acceptance, ACCEPT_FINAL)
+        self.assertNotEqual(result.final.stack, ())
+        self.assertIn("не учитывается", format_run(result))
+
+    def test_empty_mode_requires_empty_stack(self):
+        program = load("modes.txt")
+        for word in ("a", "aa", "aaa"):
+            with self.subTest(word=word):
+                result = check(program, word, acceptance=ACCEPT_EMPTY)
+                self.assertFalse(result.accepted)
+                self.assertIn("магазин не пуст", result.reason)
+        result = check(program, "eps", acceptance=ACCEPT_EMPTY)
+        self.assertTrue(result.accepted)
+        self.assertEqual(result.final.stack, ())
+        self.assertIn("магазин пуст", format_run(result))
+
+    def test_empty_mode_stack_empty_but_state_not_final(self):
+        text = (
+            "states q0 q1\n"
+            "alphabet a\n"
+            "stack Z\n"
+            "start q0\n"
+            "stack-start Z\n"
+            "accepting q1\n"
+            "acceptance empty\n"
+            "transitions\n"
+            "q0 a Z q0 eps\n"
+            "strings\na\n"
+        )
+        result = parse_program(text).pda.run(("a",), trace=False)
+        self.assertFalse(result.accepted)
+        self.assertIn("магазин пуст", result.reason)
+        self.assertIn("не входит", result.reason)
+
+    def test_cli_arguments(self):
+        self.assertEqual(
+            parse_arguments(["--accept", "empty", "file.txt"]),
+            ("file.txt", True, ACCEPT_EMPTY),
+        )
+        self.assertEqual(
+            parse_arguments(["--no-trace", "--accept=final"]),
+            (None, False, ACCEPT_FINAL),
+        )
+        with self.assertRaises(ArgumentError):
+            parse_arguments(["--accept", "both"])
+        with self.assertRaises(ArgumentError):
+            parse_arguments(["one.txt", "two.txt"])
 
 
 class WordTest(unittest.TestCase):

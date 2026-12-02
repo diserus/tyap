@@ -1,0 +1,19 @@
+# Один автомат — два режима допуска.
+# final: принимаются все a^n, содержимое магазина не важно.
+# empty: принимается только пустая цепочка, магазин должен опустеть.
+states q0
+alphabet a
+stack Z a
+start q0
+stack-start Z
+accepting q0
+acceptance final
+transitions
+q0 a Z q0 aZ
+q0 a a q0 aa
+q0 eps Z q0 eps
+strings
+eps
+a
+aa
+aaa

@@ -11,6 +11,10 @@ from dataclasses import dataclass
 LAMBDA = "λ"
 _EMPTY_TOKENS = {"eps", "epsilon", "lambda", "λ", "ε"}
 
+ACCEPT_FINAL = "final"
+ACCEPT_EMPTY = "empty"
+ACCEPTANCE_MODES = (ACCEPT_FINAL, ACCEPT_EMPTY)
+
 _DIRECTIVES = {
     "states",
     "alphabet",
@@ -21,11 +25,14 @@ _DIRECTIVES = {
     "stack-start",
     "start-stack",
     "accepting",
+    "acceptance",
+    "accept",
 }
 _ALIASES = {
     "input": "alphabet",
     "stack-alphabet": "stack",
     "start-stack": "stack-start",
+    "accept": "acceptance",
 }
 _REQUIRED = ("states", "alphabet", "stack", "start", "stack-start", "accepting")
 
@@ -69,6 +76,7 @@ class RunResult:
     reason: str | None
     trace: list[Step]
     final: Configuration
+    acceptance: str = ACCEPT_FINAL
 
 
 @dataclass
@@ -114,6 +122,12 @@ def format_configuration(config: Configuration) -> str:
     )
 
 
+def describe_acceptance(acceptance: str) -> str:
+    if acceptance == ACCEPT_EMPTY:
+        return "конечное состояние + пустой магазин"
+    return "конечное состояние (содержимое магазина не учитывается)"
+
+
 class PDA:
     """Детерминированный автомат с магазинной памятью."""
 
@@ -126,6 +140,7 @@ class PDA:
         start,
         start_stack,
         accepting,
+        acceptance=ACCEPT_FINAL,
     ):
         self.states = set(states)
         self.input_alphabet = set(input_alphabet)
@@ -133,6 +148,7 @@ class PDA:
         self.start = start
         self.start_stack = start_stack
         self.accepting = set(accepting)
+        self.acceptance = self._check_acceptance(acceptance)
 
         if not self.states:
             raise ValueError("Множество состояний Q не может быть пустым")
@@ -186,6 +202,16 @@ class PDA:
             key=lambda pair: (pair[0], pair[1]),
         )
 
+    @staticmethod
+    def _check_acceptance(acceptance):
+        value = str(acceptance).lower()
+        if value not in ACCEPTANCE_MODES:
+            raise ValueError(
+                "Режим допуска должен быть final или empty, "
+                f"а не {acceptance!r}"
+            )
+        return value
+
     def delta(self, state, symbol, top):
         """Вернуть правило δ(q, a, z) или None."""
         return self.transitions.get((state, symbol, top))
@@ -223,8 +249,20 @@ class PDA:
             replacement=move.replacement,
         )
 
-    def run(self, word, max_steps=100000, trace=True) -> RunResult:
+    def _accepts(self, config: Configuration, acceptance: str) -> bool:
+        if config.rest or config.state not in self.accepting:
+            return False
+        if acceptance == ACCEPT_EMPTY:
+            return not config.stack
+        return True
+
+    def run(self, word, max_steps=100000, trace=True, acceptance=None) -> RunResult:
         """Проверить цепочку и вернуть вердикт, причину и трассу."""
+        mode = (
+            self._check_acceptance(acceptance)
+            if acceptance is not None
+            else self.acceptance
+        )
         word = tuple(word)
         start = Configuration(self.start, word, (self.start_stack,))
 
@@ -235,7 +273,7 @@ class PDA:
                 f"V = {{{', '.join(_sorted(self.input_alphabet))}}}"
             )
             steps = [Step(start, initial=True)] if trace else []
-            return RunResult(word, False, reason, steps, start)
+            return RunResult(word, False, reason, steps, start, mode)
 
         config = start
         steps = [Step(start, initial=True)] if trace else []
@@ -244,13 +282,13 @@ class PDA:
         reason = None
 
         while True:
-            if not config.rest and config.state in self.accepting:
+            if self._accepts(config, mode):
                 accepted = True
                 break
 
             nxt = self.step(config)
             if nxt is None:
-                reason = self._stuck_reason(config)
+                reason = self._stuck_reason(config, mode)
                 break
 
             if nxt.config in seen:
@@ -271,11 +309,26 @@ class PDA:
             seen.add(nxt.config)
             config = nxt.config
 
-        return RunResult(word, accepted, reason, steps, config)
+        return RunResult(word, accepted, reason, steps, config, mode)
 
-    def _stuck_reason(self, config: Configuration) -> str:
+    def _stuck_reason(self, config: Configuration, acceptance: str) -> str:
         state = config.state
         if not config.rest:
+            if acceptance == ACCEPT_EMPTY:
+                if state in self.accepting:
+                    return (
+                        f"цепочка прочитана, состояние {state} конечное, "
+                        f"но магазин не пуст: {format_stack(config.stack)}"
+                    )
+                if not config.stack:
+                    return (
+                        f"цепочка прочитана, магазин пуст, но состояние "
+                        f"{state} не входит в множество конечных состояний F"
+                    )
+                return (
+                    f"цепочка прочитана, но состояние {state} не входит "
+                    "в множество конечных состояний F, и магазин не пуст"
+                )
             if not config.stack:
                 return (
                     f"цепочка прочитана, магазин пуст, но состояние {state} "
@@ -327,7 +380,8 @@ def tokenize_word(text: str, alphabet) -> tuple[str, ...]:
     )
 
 
-def format_pda(pda: PDA) -> str:
+def format_pda(pda: PDA, acceptance=None) -> str:
+    mode = pda.acceptance if acceptance is None else acceptance
     lines = [
         f"  Множество состояний Q:     {', '.join(_sorted(pda.states))}",
         f"  Входной алфавит V:         {', '.join(_sorted(pda.input_alphabet))}",
@@ -335,6 +389,7 @@ def format_pda(pda: PDA) -> str:
         f"  Начальное состояние:       {pda.start}",
         f"  Начальный символ магазина: {pda.start_stack}",
         f"  Конечные состояния F:      {', '.join(_sorted(pda.accepting))}",
+        f"  Режим допуска:             {describe_acceptance(mode)}",
         "  Функция переходов:",
     ]
     if not pda.transitions:
@@ -384,10 +439,16 @@ def format_run(result: RunResult, show_trace=True) -> str:
     if show_trace:
         lines.extend(_trace_lines(result))
     if result.accepted:
-        lines.append(
-            f"  РЕЗУЛЬТАТ: ПРИНЯТА — автомат в конечном состоянии "
-            f"{result.final.state}."
-        )
+        if result.acceptance == ACCEPT_EMPTY:
+            lines.append(
+                f"  РЕЗУЛЬТАТ: ПРИНЯТА — конечное состояние "
+                f"{result.final.state}, магазин пуст."
+            )
+        else:
+            lines.append(
+                f"  РЕЗУЛЬТАТ: ПРИНЯТА — конечное состояние "
+                f"{result.final.state} (содержимое магазина не учитывается)."
+            )
     else:
         lines.append("  РЕЗУЛЬТАТ: НЕ ПРИНЯТА.")
         lines.append(f"  Причина: {result.reason}.")
@@ -473,6 +534,20 @@ def parse_program(text: str) -> Program:
         if len(values[name]) != 1:
             raise ValueError(f"Директива {name} должна содержать одно значение")
 
+    acceptance = ACCEPT_FINAL
+    if "acceptance" in values:
+        if len(values["acceptance"]) != 1:
+            raise ValueError(
+                "Директива acceptance должна содержать одно значение: "
+                "final или empty"
+            )
+        acceptance = values["acceptance"][0].lower()
+        if acceptance not in ACCEPTANCE_MODES:
+            raise ValueError(
+                "Директива acceptance: ожидается final или empty, "
+                f"а не {values['acceptance'][0]!r}"
+            )
+
     transitions = {}
     for key_, (target, replacement) in rules.items():
         transitions[key_] = Transition(target, replacement)
@@ -485,6 +560,7 @@ def parse_program(text: str) -> Program:
         values["start"][0],
         values["stack-start"][0],
         values["accepting"],
+        acceptance,
     )
     return Program(pda, words)
 
